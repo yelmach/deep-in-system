@@ -1,145 +1,711 @@
-# deep-in-system Documentation
+# Deep-in-System
 
-## Overview
-This document outlines the setup, configuration, and security hardening of an Ubuntu Server environment for the deep-in-system project. It details the steps taken to manage networking, user permissions, and required services.
+## Project Overview
+
+This project is a practical introduction to Linux system administration. The goal is to install, configure, secure, and manage an Ubuntu Server virtual machine.
+
+
+# 1. Virtual Machine and OS Setup
+
+## What I did
+
+I created a new virtual machine using VirtualBox and installed Ubuntu Server LTS.
+
+### Virtual machine configuration
+
+- VM name: `deep-in-system`
+- Operating system: Ubuntu Server LTS
+- Virtual disk size: `30 GB`
+- Primary username: `yelmach`
+- Hostname: `yelmach-host`
+
+### Disk partitioning
+
+| Partition | Size | Purpose |
+|---|---:|---|
+| `swap` | 4 GB | Extra memory space used when RAM is under pressure |
+| `/` | 15 GB | Main Linux filesystem |
+| `/home` | 5 GB | Stores users' personal files and directories |
+| `/backup` | 6 GB | Stores WordPress database backups |
+
+### Verification commands
+
+```bash
+cat /etc/os-release
+hostname
+whoami
+id
+lsblk -o NAME,FSTYPE,SIZE,MOUNTPOINTS
+df -h
+swapon --show
+```
+
+## Concepts learned
+
+### Virtual machine
+
+A virtual machine is a software-based computer running inside a physical host machine. It has its own CPU, RAM, disk, operating system, and network interface.
+
+### Ubuntu Server
+
+Ubuntu Server is a command-line-oriented operating system designed to run services such as SSH, web servers, databases, and FTP servers.
+
+### Hostname
+
+A hostname identifies a machine on a network. For this project, it is:
+
+```text
+yelmach-host
+```
+
+### Root filesystem `/`
+
+`/` is the top-level directory of the Linux filesystem. All other directories are located under it.
+
+### `/home`
+
+`/home` stores normal users' personal directories, such as `/home/yelmach`.
+
+### `/backup`
+
+`/backup` is a separate partition that will store database backup files.
+
+### Swap
+
+Swap is disk space used as additional memory when RAM is heavily used. It is slower than RAM but can help prevent applications from crashing because of memory pressure.
+
+### Filesystem and partition
+
+A filesystem defines how files are organised and stored. A partition is a logical section of a disk. This project uses separate `ext4` partitions to isolate system, user, and backup data.
+
+### `sudo`
+
+`sudo` allows an authorised non-root user to run a command with administrative privileges.
 
 ---
 
-## Phase 1: Virtual Machine & OS Setup
+# 2. Network and Security
 
-### Concepts Learned
-* **Virtualization:** Deploying a server environment within a hypervisor (VirtualBox) to isolate services from the physical host machine.
-* **Disk Partitioning:** Manually slicing a hard drive into specialized logical volumes to separate the operating system, user data, and system backups.
+## What I did
 
-### Setup Steps
-* Deployed a new Virtual Machine using the Ubuntu Server LTS ISO.
-* Configured the total VM disk size strictly to 30GB.
-* Created custom manual disk partitions during installation: `swap` (4G), `/` (15G), `/home` (5G), and `/backup` (6G).
-* Configured the system hostname as `yelmach-host`.
-* Created the primary administrative user `yelmach`.
+I configured the VM network using VirtualBox's **Bridged Adapter** mode. The bridged adapter uses the host machine's active Ethernet interface:
+
+```text
+eno2
+```
+
+The network information found from the host machine was:
+
+```text
+Network: 10.1.0.0/16
+Gateway: 10.1.0.1
+```
+
+I selected this static IP for the VM:
+
+```text
+10.1.1.111/16
+```
+
+### Static network configuration
+
+```text
+IP address: 10.1.1.111
+CIDR prefix: /16
+Gateway: 10.1.0.1
+DNS servers: 8.8.8.8 and 8.8.4.4
+```
+
+Example Netplan configuration:
+
+```yaml
+network:
+  version: 2
+  ethernets:
+    enp0s3:
+      dhcp4: false
+      addresses:
+        - 10.1.1.111/16
+      routes:
+        - to: default
+          via: 10.1.0.1
+      nameservers:
+        addresses:
+          - 8.8.8.8
+          - 8.8.4.4
+```
+
+> The interface name must match the actual VM interface shown by `ip link`.
+
+### Commands used
+
+```bash
+ip link
+ls /etc/netplan
+sudo nano /etc/netplan/<configuration-file>.yaml
+sudo netplan apply
+```
+
+### Network verification
+
+```bash
+ip -4 addr
+ip route
+ip a | grep dynamic
+ping -c 3 google.com
+```
+
+The following command should return nothing because DHCP must be disabled:
+
+```bash
+ip a | grep dynamic
+```
+
+## SSH configuration
+
+The SSH configuration file is:
+
+```text
+/etc/ssh/sshd_config
+```
+
+Required settings:
+
+```text
+Port 2222
+PermitRootLogin no
+```
+
+Commands used:
+
+```bash
+sudo sshd -t
+sudo systemctl restart ssh
+sudo systemctl enable ssh
+sudo systemctl status ssh
+```
+
+Connection test from the host:
+
+```bash
+ssh yelmach@10.1.1.111 -p 2222
+```
+
+## Firewall configuration
+
+I used UFW to control incoming network connections.
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 2222/tcp
+sudo ufw enable
+sudo ufw status verbose
+```
+
+## Concepts learned
+
+### NAT
+
+NAT allows the VM to access the internet through the host machine. Incoming connections normally require port forwarding.
+
+### Bridged Adapter
+
+Bridged mode makes the VM appear as a separate computer on the same network as the host. This allows direct access to SSH, FTP, and WordPress using the VM's IP address.
+
+### Root login
+
+Remote root login is disabled to reduce security risks. Administrative commands should be executed through `sudo`.
+
+# Step 3 — User Management
+
+## Objective
+
+Create and configure two users with different authentication and privilege rules:
+
+- `luffy`: SSH key authentication only, with sudo access
+- `zoro`: Password authentication, without sudo access
+
+
+### 1. Create `luffy`
+
+Create the user and add it to the `sudo` group:
+
+```bash
+sudo adduser luffy
+sudo usermod -aG sudo luffy
+```
+
+Verify:
+
+```bash
+groups luffy
+```
+
+#### Generate the SSH key
+
+Run this on the host machine:
+
+```bash
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/luffy_key
+```
+
+This creates:
+
+```text
+~/.ssh/luffy_key
+~/.ssh/luffy_key.pub
+```
+
+- `luffy_key`: private key, must remain secret
+- `luffy_key.pub`: public key, copied to the server
+
+### Copy the public key
+
+```bash
+ssh-copy-id -i ~/.ssh/luffy_key.pub -p 2222 luffy@10.1.1.111
+```
+
+Test key authentication:
+
+```bash
+ssh -i ~/.ssh/luffy_key luffy@10.1.1.111 -p 2222
+```
+
+Test sudo access:
+
+```bash
+sudo whoami
+```
+
+#### Disable SSH password authentication
+
+Edit the SSH server configuration:
+
+```bash
+sudo nano /etc/ssh/sshd_config
+```
+
+Add this block at the end:
+
+```text
+Match User luffy
+    PasswordAuthentication no
+    PubkeyAuthentication yes
+```
+
+Validate and restart SSH:
+
+```bash
+sudo sshd -t
+sudo systemctl restart ssh
+```
+
+Test password login:
+
+```bash
+ssh -o PubkeyAuthentication=no luffy@10.1.1.111 -p 2222
+```
+
+
+### 3. Create `zoro`
+
+Create the user:
+
+```bash
+sudo adduser zoro
+```
+
+Do not add `zoro` to the `sudo` group.
+
+Verify:
+
+```bash
+groups zoro
+```
+
+Test password login:
+
+```bash
+ssh zoro@10.1.1.111 -p 2222
+```
+
+Test sudo:
+
+```bash
+sudo whoami
+```
+
+## Concepts Learned
+
+### `ssh-copy-id`
+
+`ssh-copy-id` copies a public key to the remote user's `authorized_keys` file and normally applies the correct permissions.
+
+### Public key authentication
+
+The user proves identity using a private SSH key. This is required for `luffy`.
+
+# Step 4 — FTP Server
+
+## Objective
+
+Configure an FTP server where:
+
+- `nami` logs in with a password
+- `nami` is restricted to `/backup`
+- Downloads are allowed
+- Uploads, deletion, renaming, and directory creation are denied
+- Anonymous access is disabled
+
+## 1. Install vsftpd
+
+```bash
+sudo apt update
+sudo apt install vsftpd ftp -y
+sudo systemctl enable --now vsftpd
+```
+
+Verify:
+
+```bash
+sudo systemctl status vsftpd
+```
+
+## 2. Create the FTP-only user
+
+```bash
+sudo useradd -d /backup -s /usr/sbin/nologin nami
+sudo passwd nami
+```
+
+- `-d /backup`: sets `/backup` as the home directory
+- `-s /usr/sbin/nologin`: prevents shell and SSH login
+
+Make sure `nologin` is accepted by FTP:
+
+```bash
+grep /usr/sbin/nologin /etc/shells
+```
+
+If missing:
+
+```bash
+echo '/usr/sbin/nologin' | sudo tee -a /etc/shells
+```
+
+## 3. Configure `/backup` permissions
+
+```bash
+sudo chown root:nami /backup
+sudo chmod 750 /backup
+```
+
+This gives:
+
+```text
+Owner root: rwx
+Group nami: r-x
+Others: ---
+```
+
+So root can create backups, while `nami` can only enter, list, and read.
+
+## 4. Configure vsftpd
+
+```bash
+sudo nano /etc/vsftpd.conf
+```
+
+Use:
+
+```text
+listen=YES
+listen_ipv6=NO
+anonymous_enable=NO
+local_enable=YES
+write_enable=NO
+chroot_local_user=YES
+
+pasv_enable=YES
+pasv_min_port=40000
+pasv_max_port=40100
+```
+
+Restart:
+
+```bash
+sudo systemctl restart vsftpd
+```
+
+Check port 21:
+
+```bash
+sudo ss -lntp | grep :21
+```
+
+## 5. Configure the firewall
+
+```bash
+sudo ufw allow 21/tcp
+sudo ufw allow 40000:40100/tcp
+sudo ufw status
+```
+
+- Port `21`: FTP login and commands
+- Ports `40000–40100`: passive data connections
+
+## 6. Test FTP
+
+Create a test file:
+
+```bash
+sudo touch /backup/audit-check
+sudo chown root:nami /backup/audit-check
+sudo chmod 640 /backup/audit-check
+```
+
+From the host:
+
+```bash
+ftp 10.1.1.111
+```
+
+Login as `nami`, then test:
+
+```text
+ls
+get audit-check
+put test.txt
+```
+
+## Concepts Learned
+
+### Active FTP
+The server connects back to the client for data transfer. Firewalls and NAT may block it.
+
+### Passive FTP
+The client starts both control and data connections. It works better with modern firewalls and NAT.
+
+### Chroot
+Restricts the FTP user to their home directory. Here, `nami` is restricted to `/backup`.
+
+### Read-only FTP
+`write_enable=NO` blocks FTP uploads and modifications. It does not prevent root or cron jobs from creating backups locally.
+
+### `nologin`
+Prevents interactive shell and SSH access while allowing FTP authentication when configured.
+
+# Step 5 — MySQL and WordPress
+
+## Objective
+
+Install and configure:
+
+- MySQL Server
+- A dedicated WordPress database and database user
+- Apache web server
+- PHP and required extensions
+- WordPress in the Apache web root
+- Secure local-only database access
+- Protected WordPress configuration
 
 ---
 
-## Phase 2: Network & Security
+## 1. Install MySQL
 
-### Concepts Learned
-* **Network Address Translation (NAT) & Port Forwarding:** Utilizing a virtual router to hide the VM from the physical network while exposing specific ports to allow external SSH access.
-* **Static IP Routing:** Disabling dynamic DHCP assignments to ensure the server maintains a permanent, predictable address on the network.
-* **SSH Hardening:** Securing the Secure Shell daemon by operating on a non-standard port and eliminating the risk of root-level brute-force attacks.
-* **Default Deny Firewall:** Implementing a strict security policy where all incoming traffic is blocked by default, and only explicitly approved services are allowed through.
+```bash
+sudo apt update
+sudo apt install mysql-server -y
+sudo systemctl enable --now mysql
+```
 
-### Network Setup & Commands Used
-* Identified the primary network interface (`enp0s3`) using the `ip a` command.
-* Edited the Netplan configuration file to disable DHCP and enforce a static IP address.
-* Command: `sudo nano /etc/netplan/00-installer-config.yaml`
-* Applied the following static configuration:
-  * IP Address: `10.0.2.10/24`
-  * Gateway: `10.0.2.2`
-  * Nameservers: `8.8.8.8, 8.8.4.4`
-* Applied the new network settings.
-* Command: `sudo netplan apply`
-* Verified internet connectivity successfully.
-* Command: `ping -c 5 google.com`
-* Configured a Port Forwarding rule in VirtualBox mapping Host Port `2222` to Guest IP `10.0.2.10` on Guest Port `2222`.
+## 2. Secure MySQL
 
-### Security Setup & Commands Used
-* Opened the SSH daemon configuration file to harden remote access.
-* Command: `sudo nano /etc/ssh/sshd_config`
-* Changed the default listening port from 22 to `2222`.
-* Disabled remote root login by setting `PermitRootLogin no`.
-* Restarted the SSH service to apply the configuration changes.
-* Command: `sudo systemctl restart ssh`
-* Configured the Uncomplicated Firewall (UFW) with a default deny policy for incoming traffic.
-* Command: `sudo ufw default deny incoming`
-* Allowed unrestricted outbound traffic for server updates and network requests.
-* Command: `sudo ufw default allow outgoing`
-* Opened the custom SSH port to allow remote administrative access.
-* Command: `sudo ufw allow 2222/tcp`
-* Enabled the firewall service.
-* Command: `sudo ufw enable`
-* Verified the active firewall rules to ensure only port 2222 is exposed.
-* Command: `sudo ufw status`
+Run:
 
-## Phase 3: User Management
+```bash
+sudo mysql_secure_installation
+```
 
-### Concepts Learned
-* **Identity and Access Management (IAM):** Creating specific user accounts to enforce the principle of least privilege, rather than relying on global root access.
-* **Privilege Delegation:** Utilizing the `sudo` group to grant elevated administrative capabilities strictly to authorized users.
-* **Public Key Cryptography:** Replacing standard password authentication with RSA asymmetric key pairs (a private key and a public key) to mathematical guarantee secure, brute-force-proof remote connections.
+Recommended choices:
 
-### User Setup & Commands Used
-* Created the primary administrative user `luffy`.
-* Command: `sudo adduser luffy`
-* Created the restricted, unprivileged user `zoro`.
-* Command: `sudo adduser zoro`
-* Granted elevated administrative privileges to `luffy` by appending the account to the sudo group.
-* Command: `sudo usermod -aG sudo luffy`
-* Verified the group assignments to ensure `luffy` possessed sudo rights and `zoro` did not.
-* Commands: `groups luffy` and `groups zoro`
+- Remove anonymous users
+- Disable remote root login
+- Remove the test database
+- Reload privilege tables
 
-### SSH Key Authentication Setup & Commands Used
-* Generated an RSA 4096-bit cryptographic key pair on the physical host machine.
-* Command: `ssh-keygen -t rsa -b 4096`
-* Transferred the generated public key to the remote server, specifically assigning it to the `luffy` user account via the custom local port forward.
-* Command: `ssh-copy-id -p 2222 luffy@127.0.0.1`
-* Verified successful passwordless authentication by establishing an SSH connection to `luffy` using the private key.
-* Command: `ssh luffy@127.0.0.1 -p 2222`
+## 3. Create the WordPress database and user
 
-## Phase 4: Services (FTP, Database, Web)
+Open MySQL:
 
-### Concepts Learned
-* **Service Isolation:** Running dedicated daemons (vsftpd, mysql, apache2) to handle specific network tasks.
-* **Chroot Jailing:** Restricting a user's directory access to a specific folder to prevent system-wide navigation.
-* **Role-Based Access Control:** Creating dedicated, non-root database users bound to localhost to secure application data.
-* **Web Server Security:** Restricting browser access to sensitive configuration files using Apache core rules and managing application file ownership.
+```bash
+sudo mysql
+```
 
-### FTP Setup & Commands Used
-* Installed the Very Secure FTP Daemon (vsftpd).
-* Command: `sudo apt install vsftpd`
-* Allowed FTP traffic through the firewall.
-* Command: `sudo ufw allow 21/tcp`
-* Created the `nami` user with a designated home in `/backup` and explicitly denied terminal shell access.
-* Command: `sudo useradd -d /backup -s /usr/sbin/nologin nami`
-* Assigned a password to the `nami` account.
-* Command: `sudo passwd nami`
-* Transferred ownership of the backup directory to the root user to secure the FTP jail environment.
-* Commands: `sudo chown root:root /backup` and `sudo chmod 755 /backup`
-* Edited the FTP configuration to disable anonymous login, enable local users, disable write permissions, and enforce the chroot jail.
-* Command: `sudo nano /etc/vsftpd.conf`
-* Restarted the FTP service to apply configurations.
-* Command: `sudo systemctl restart vsftpd`
+Run:
 
-### Database Setup & Commands Used
-* Installed the MySQL server engine.
-* Command: `sudo apt install mysql-server`
-* Accessed the MySQL prompt as the root user.
-* Command: `sudo mysql`
-* Created a dedicated database for the web application.
-* SQL: `CREATE DATABASE wordpress;`
-* Created a dedicated service account restricted entirely to localhost connections.
-* SQL: `CREATE USER 'wpuser'@'localhost' IDENTIFIED BY 'password';`
-* Granted the new user full privileges exclusively over the WordPress database.
-* SQL: `GRANT ALL PRIVILEGES ON wordpress.* TO 'wpuser'@'localhost';`
-* Flushed the privileges to apply the new security rules and exited the prompt.
-* SQL: `FLUSH PRIVILEGES;` followed by `EXIT;`
+```sql
+CREATE DATABASE wordpress;
 
-### Web Server & WordPress Setup & Commands Used
-* Installed the Apache web server, PHP runtime, and MySQL drivers.
-* Command: `sudo apt install apache2 php libapache2-mod-php php-mysql wget tar`
-* Allowed HTTP web traffic through the firewall.
-* Command: `sudo ufw allow 80/tcp`
-* Navigated to the web root directory and removed the default Apache HTML page.
-* Commands: `cd /var/www/html` and `sudo rm index.html`
-* Downloaded and extracted the latest WordPress core files into the web root.
-* Commands: `sudo wget https://wordpress.org/latest.tar.gz`, `sudo tar -xzvf latest.tar.gz`, `sudo mv wordpress/* .`, and `sudo rm -rf wordpress latest.tar.gz`
-* Copied the sample configuration file to create the live environment file.
-* Command: `sudo cp wp-config-sample.php wp-config.php`
-* Edited `wp-config.php` to hardcode the `wordpress` database name, `wpuser` account, and password.
-* Command: `sudo nano wp-config.php`
-* Granted the Apache system user ownership of the web files to allow dynamic application writing.
-* Command: `sudo chown -R www-data:www-data /var/www/html`
-* Edited the default Apache site configuration to explicitly block web browsers from viewing `wp-config.php`.
-* Command: `sudo nano /etc/apache2/sites-available/000-default.conf`
-* Reloaded the web server to enforce the new security block.
-* Command: `sudo systemctl reload apache2`
-* Configured a VirtualBox Port Forwarding rule to map Host Port 8080 to Guest Port 80, allowing browser access via `http://127.0.0.1:8080`.
+CREATE USER 'wpuser'@'localhost'
+IDENTIFIED BY 'YourStrongPassword';
+
+GRANT ALL PRIVILEGES ON wordpress.*
+TO 'wpuser'@'localhost';
+
+FLUSH PRIVILEGES;
+EXIT;
+```
+
+Explanation:
+
+- `wordpress` is the WordPress database
+- `wpuser` is a dedicated non-root database user
+- `localhost` prevents remote login for this user
+- Permissions are limited to `wordpress.*`
+
+Test:
+
+```bash
+mysql -u wpuser -p wordpress
+```
+
+Then:
+
+```sql
+SHOW TABLES;
+EXIT;
+```
+
+## 4. Keep MySQL local only
+
+Verify MySQL users:
+
+```bash
+sudo mysql -e "SELECT User, Host FROM mysql.user;"
+```
+
+The root user should be limited to `localhost`.
+
+## 5. Install Apache and PHP
+
+```bash
+sudo apt install apache2 php libapache2-mod-php php-mysql php-curl php-gd php-mbstring php-xml php-zip unzip curl -y
+```
+
+Enable Apache:
+
+```bash
+sudo systemctl enable --now apache2
+```
+
+Open HTTP through the firewall:
+
+```bash
+sudo ufw allow 80/tcp
+sudo ufw status
+```
+
+## 6. Download and install WordPress
+
+```bash
+cd /tmp
+curl -O https://wordpress.org/latest.tar.gz
+tar -xzf latest.tar.gz
+```
+
+Remove Apache's default page and copy WordPress:
+
+```bash
+sudo rm -f /var/www/html/index.html
+sudo cp -a /tmp/wordpress/. /var/www/html/
+```
+
+## 7. Configure WordPress permissions
+
+```bash
+sudo chown -R www-data:www-data /var/www/html
+sudo find /var/www/html -type d -exec chmod 755 {} \;
+sudo find /var/www/html -type f -exec chmod 644 {} \;
+```
+
+Explanation:
+
+- `www-data` is the Apache user and group
+- Directories use `755` so Apache can enter and read them
+- Files use `644` so they are readable but not world-writable
+- Avoid using `777`
+
+## 8. Configure `wp-config.php`
+
+```bash
+cd /var/www/html
+sudo cp wp-config-sample.php wp-config.php
+sudo nano wp-config.php
+```
+
+Set:
+
+```php
+define('DB_NAME', 'wordpress');
+define('DB_USER', 'wpuser');
+define('DB_PASSWORD', 'YourStrongPassword');
+define('DB_HOST', 'localhost');
+```
+
+Restart Apache:
+
+```bash
+sudo systemctl restart apache2
+```
+
+Open:
+
+```text
+http://10.1.1.111/
+```
+
+Complete the WordPress setup in the browser.
+
+## 9. Protect `wp-config.php` from browser access
+
+Create an Apache security rule:
+
+```bash
+sudo nano /etc/apache2/conf-available/wordpress-security.conf
+```
+
+Add:
+
+```apache
+<Files "wp-config.php">
+    Require all denied
+</Files>
+```
+
+Enable and reload:
+
+```bash
+sudo a2enconf wordpress-security
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+```
+
+## Concepts Learned
+
+### Dedicated database user
+
+WordPress uses `wpuser` instead of the MySQL root account. This follows the principle of least privilege.
+
+### `localhost`
+
+`localhost` means the service is accessed from the same server. Restricting MySQL to localhost prevents external database connections.
+
+### `www-data`
+
+`www-data` is the Linux user and group under which Apache normally runs.
+
+### `wp-config.php`
+
+This file stores WordPress database credentials and important configuration.
