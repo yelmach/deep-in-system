@@ -709,3 +709,184 @@ WordPress uses `wpuser` instead of the MySQL root account. This follows the prin
 ### `wp-config.php`
 
 This file stores WordPress database credentials and important configuration.
+
+# Step 6 — Backups
+
+## Objective
+
+Create an automated backup system that:
+
+- Dumps the WordPress MySQL database
+- Saves backups inside `/backup`
+- Includes the creation date in the filename
+- Logs success or failure in `/var/log/backup.log`
+- Runs every day at `00:00`
+- Allows `nami` to download backups through FTP
+
+## 1. Create the backup script
+
+```bash
+sudo nano /usr/local/sbin/wordpress-backup.sh
+```
+
+```bash
+#!/bin/bash
+
+DATE=$(date +%Y-%m-%d_%H-%M-%S)
+BACKUP_FILE="/backup/wordpress-$DATE.sql"
+
+mysqldump wordpress > "$BACKUP_FILE"
+
+if [ $? -eq 0 ]; then
+    chown root:nami "$BACKUP_FILE"
+    chmod 640 "$BACKUP_FILE"
+    echo "WordPress backup created successfully at $(date)" >> /var/log/backup.log
+else
+    echo "WordPress backup failed at $(date)" >> /var/log/backup.log
+fi
+```
+
+Make it executable:
+
+```bash
+sudo chmod 700 /usr/local/sbin/wordpress-backup.sh
+```
+
+## 2. Why no MySQL password is used
+
+The script runs as Linux `root` through root's cron job. On Ubuntu, the MySQL `root` account commonly authenticates locally through the Unix socket, so this may work without a password:
+
+```bash
+mysqldump wordpress
+```
+
+Verify:
+
+```bash
+sudo mysql
+```
+
+```sql
+SELECT User, Host, plugin
+FROM mysql.user
+WHERE User = 'root';
+```
+
+A common plugin is `auth_socket`.
+
+## 3. Test manually
+
+```bash
+sudo /usr/local/sbin/wordpress-backup.sh
+sudo ls -lh /backup
+sudo cat /var/log/backup.log
+```
+
+## 4. `/backup` permissions
+
+```bash
+sudo chown root:nami /backup
+sudo chmod 750 /backup
+```
+
+Meaning:
+
+- `root`: read, write, enter
+- `nami`: read and enter
+- others: no access
+
+## 5. Backup file permissions
+
+```bash
+chown root:nami "$BACKUP_FILE"
+chmod 640 "$BACKUP_FILE"
+```
+
+Meaning:
+
+- `root`: read and write
+- `nami`: read only
+- others: no access
+
+## 6. Configure cron
+
+```bash
+sudo crontab -e
+```
+
+Add:
+
+```cron
+0 0 * * * /usr/local/sbin/wordpress-backup.sh
+```
+
+Verify:
+
+```bash
+sudo crontab -l
+```
+
+## 7. Test cron
+
+Temporarily use:
+
+```cron
+* * * * * /usr/local/sbin/wordpress-backup.sh
+```
+
+Remove old test data if needed:
+
+```bash
+sudo rm -f /backup/wordpress-*.sql
+sudo rm -f /var/log/backup.log
+```
+
+After one minute:
+
+```bash
+sudo ls -lh /backup
+sudo cat /var/log/backup.log
+```
+
+Then restore:
+
+```cron
+0 0 * * * /usr/local/sbin/wordpress-backup.sh
+```
+
+## 8. Test through FTP
+
+```bash
+ftp 10.1.1.111
+```
+
+Login as `nami`:
+
+```text
+ls
+get wordpress-<date>.sql
+```
+
+The backup must be visible and downloadable. Uploads must remain denied.
+
+## Concepts Learned
+
+### `mysqldump`
+Exports a MySQL database as SQL statements.
+
+### Unix socket authentication
+Allows a local Linux user, commonly root, to authenticate to MySQL without typing a password.
+
+### Cron
+A Linux scheduler used to run commands automatically.
+
+### Root crontab
+A cron job created with `sudo crontab -e` runs with root privileges.
+
+### Exit status
+`$?` stores the result of the previous command:
+- `0`: success
+- non-zero: failure
+
+### Log file
+`/var/log/backup.log` records backup success or failure.
