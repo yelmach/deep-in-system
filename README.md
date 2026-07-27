@@ -890,3 +890,76 @@ A cron job created with `sudo crontab -e` runs with root privileges.
 
 ### Log file
 `/var/log/backup.log` records backup success or failure.
+
+# Step 7 — Export the VM and Generate the SHA1 Checksum
+
+## Objective
+
+Prepare the project for submission and audit by:
+
+- Exporting the completed VirtualBox VM as `deep-in-system.ova`
+- Generating `deep-in-system.sha1`
+- Verifying that the checksum matches the exported VM
+
+On the host machine:
+
+1. Open **VirtualBox Manager**.
+2. Make sure `deep-in-system` is powered off.
+3. Open **File**.
+4. Select **Export Appliance**.
+5. Select the `deep-in-system` VM.
+6. Continue to the appliance settings.
+7. Set the filename to:
+
+```text
+deep-in-system.ova
+```
+
+8. Choose a safe destination folder.
+9. Keep the default OVF format unless the project requires another format.
+10. Start the export.
+11. Wait until VirtualBox finishes.
+
+
+### Generate `deep-in-system.sha1`
+
+Run this in the same directory:
+
+```bash
+sha1sum deep-in-system.ova > deep-in-system.sha1
+```
+
+Display it:
+
+```bash
+cat deep-in-system.sha1
+```
+
+Example:
+
+```text
+a1b2c3d4e5f678901234567890abcdef12345678  deep-in-system.ova
+```
+
+Your real checksum will be different.
+
+---
+
+### Verify the checksum
+
+```bash
+sha1sum -c deep-in-system.sha1
+```
+
+Expected:
+
+```text
+deep-in-system.ova: OK
+```
+
+
+Remove the temporary file:
+
+```bash
+rm deep-in-system-toaudit.sha1
+```
