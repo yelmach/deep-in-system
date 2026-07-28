@@ -35,6 +35,7 @@ cat /etc/os-release
 hostname
 whoami
 id
+groups yelmach
 lsblk -o NAME,FSTYPE,SIZE,MOUNTPOINTS
 df -h
 swapon --show
@@ -584,6 +585,8 @@ Verify MySQL users:
 
 ```bash
 sudo mysql -e "SELECT User, Host FROM mysql.user;"
+sudo ss -lntp | grep 3306
+sudo grep "DB_USER" /var/www/html/wp-config.php
 ```
 
 The root user should be limited to `localhost`.
