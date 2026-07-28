@@ -397,7 +397,7 @@ echo '/usr/sbin/nologin' | sudo tee -a /etc/shells
 ## 3. Configure `/backup` permissions
 
 ```bash
-sudo chown root:nami /backup
+sudo chown -R root:nami /backup
 sudo chmod 750 /backup
 ```
 
@@ -733,16 +733,19 @@ sudo nano /usr/local/sbin/wordpress-backup.sh
 #!/bin/bash
 
 DATE=$(date +%Y-%m-%d_%H-%M-%S)
-BACKUP_FILE="/backup/wordpress-$DATE.sql"
+SQL_FILE="/tmp/wordpress-$DATE.sql"
+BACKUP_FILE="/backup/wordpress-$DATE.tar.gz"
+LOG_FILE="/var/log/backup.log"
 
-mysqldump wordpress > "$BACKUP_FILE"
+if mysqldump wordpress > "$SQL_FILE" && tar -czf "$BACKUP_FILE" -C /tmp "$(basename "$SQL_FILE")"; then
 
-if [ $? -eq 0 ]; then
-    chown root:nami "$BACKUP_FILE"
-    chmod 640 "$BACKUP_FILE"
-    echo "WordPress backup created successfully at $(date)" >> /var/log/backup.log
+    rm -f "$SQL_FILE"
+
+    echo "WordPress backup created!, date: $(date), file: $BACKUP_FILE" >> "$LOG_FILE"
 else
-    echo "WordPress backup failed at $(date)" >> /var/log/backup.log
+    rm -f "$SQL_FILE"
+    echo "WordPress backup failed!, date: $(date)" >> "$LOG_FILE"
+    exit 1
 fi
 ```
 
@@ -926,7 +929,7 @@ deep-in-system.ova
 Run this in the same directory:
 
 ```bash
-sha1sum deep-in-system.ova > deep-in-system.sha1
+sha1sum deep-in-sys.ova > deep-in-system.sha1
 ```
 
 Display it:
